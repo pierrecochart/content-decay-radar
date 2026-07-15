@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="canonical" href="https://pierrecochart.github.io/content-decay-radar/">
+    <title>Content Decay Radar — Find Pages Losing Search Traffic | Pierre Cochart</title>
+    <meta name="description" content="Upload a Google Search Console comparison export to find pages and keywords losing clicks period-over-period, triaged by severity, with a ready-to-use rewrite action list. Free and client-side.">
+    <meta property="og:title" content="Content Decay Radar">
+    <meta property="og:description" content="Find decaying pages and the keywords behind the loss from a GSC comparison export. Free and client-side.">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://pierrecochart.github.io/content-decay-radar/">
+    <meta property="og:image" content="https://placehold.co/1200x630/0F6E8C/FAFAF7?font=roboto&text=Content+Decay+Radar">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:image" content="https://placehold.co/1200x630/0F6E8C/FAFAF7?font=roboto&text=Content+Decay+Radar">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        paper: '#FAFAF7',
+                        panel: '#EFEEE7',
+                        ink: '#191D22',
+                        'ink-soft': '#565C64',
+                        line: '#DAD7CC',
+                        primary: { DEFAULT: '#0F6E8C', dark: '#0B5570', tint: '#DCEAEE' },
+                        amberbrand: { DEFAULT: '#E8A33D', tint: '#FBF1E0', dark: '#8A5A14', border: '#F0D9AE' },
+                        success: { DEFAULT: '#2F8558', tint: '#E5F1EA', border: '#BFDFCB', dark: '#1F6B42' },
+                        danger: { DEFAULT: '#D14343', tint: '#FBEDED', border: '#F0C6C6', dark: '#8C2F2F' }
+                    },
+                    fontFamily: {
+                        display: ['Space Grotesk', 'sans-serif'],
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['IBM Plex Mono', 'monospace']
+                    }
+                }
+            }
+        }
+    </script>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    <style>
+        .table-container { max-height: 65vh; overflow-y: auto; }
+        thead th { position: sticky; top: 0; background-color: #FAFAF7; z-index: 10; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05); }
+        details > summary { list-style: none; }
+        details > summary::-webkit-details-marker { display: none; }
+        /* Severity pills — functional traffic-light status, kept semantic
+           rather than pulled into the brand palette. */
+        .pill { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 12px; font-size: 0.75rem; font-weight: 600; }
+        .pill-severe { background-color: #FBEDED; color: #8C2F2F; border: 1px solid #F0C6C6; }
+        .pill-moderate { background-color: #FBF1E0; color: #8A5A14; border: 1px solid #F0D9AE; }
+        .pill-growing { background-color: #E5F1EA; color: #1F6B42; border: 1px solid #BFDFCB; }
+        .pill-stagnant { background-color: #EFEEE7; color: #565C64; border: 1px solid #DAD7CC; }
+        .keyword-row { transition: all 0.2s ease-in-out; }
+
+        /* --- Site header --- */
+        .site-header { background: #FAFAF7; border-bottom: 1px solid #DAD7CC; position: sticky; top: 0; z-index: 100; font-family: 'Inter', sans-serif; }
+        .site-header__ruler { height: 4px; background-image: repeating-linear-gradient(90deg, #0F6E8C 0 1px, transparent 1px 12px); opacity: 0.5; }
+        .site-header__inner { max-width: 1140px; margin: 0 auto; padding: 16px 20px; display: flex; align-items: center; justify-content: space-between; }
+        .site-header__brand { text-decoration: none; color: #191D22; line-height: 1.1; }
+        .site-header__eyebrow { display: block; font-family: 'IBM Plex Mono', monospace; font-size: 0.65rem; letter-spacing: 0.14em; color: #0F6E8C; text-transform: uppercase; margin-bottom: 2px; }
+        .site-header__wordmark { display: block; font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 1.15rem; color: #191D22; }
+        .nav-toggle { display: none; flex-direction: column; gap: 4px; background: none; border: 1px solid #DAD7CC; border-radius: 4px; cursor: pointer; padding: 8px 10px; }
+        .nav-toggle span { width: 18px; height: 2px; background: #191D22; display: block; }
+        .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+        .site-nav__list { display: flex; gap: 4px; list-style: none; margin: 0; padding: 0; }
+        .site-nav__item { position: relative; }
+        .site-nav__link { background: none; border: none; font: inherit; font-family: 'Inter', sans-serif; font-weight: 500; font-size: 0.92rem; cursor: pointer; padding: 9px 12px; color: #191D22; text-decoration: none; display: inline-block; border-radius: 4px; }
+        .site-nav__link:hover, .site-nav__link:focus { color: #0F6E8C; background: #EFEEE7; }
+        .dropdown { list-style: none; margin: 0; padding: 6px; position: absolute; top: 100%; left: 0; background: #FAFAF7; border: 1px solid #DAD7CC; border-radius: 6px; box-shadow: 0 10px 28px rgba(25,29,34,0.10); min-width: 250px; opacity: 0; visibility: hidden; transform: translateY(6px); transition: opacity .15s ease, transform .15s ease, visibility .15s; }
+        .has-dropdown:hover .dropdown, .has-dropdown:focus-within .dropdown { opacity: 1; visibility: visible; transform: translateY(0); }
+        .dropdown li a { display: block; padding: 8px 10px; color: #191D22; text-decoration: none; border-radius: 4px; font-size: 0.88rem; border-left: 2px solid transparent; }
+        .dropdown li a:hover, .dropdown li a:focus { background: #EFEEE7; border-left-color: #0F6E8C; color: #0B5570; }
+        @media (max-width: 860px) {
+          .nav-toggle { display: flex; }
+          .site-nav { display: none; width: 100%; order: 3; }
+          .site-nav.is-open { display: block; }
+          .site-nav__list { flex-direction: column; gap: 0; }
+          .site-nav__item { width: 100%; }
+          .dropdown { position: static; opacity: 1; visibility: visible; transform: none; box-shadow: none; border: none; display: none; padding-left: 10px; }
+          .has-dropdown.is-open .dropdown { display: block; }
+          .site-header__inner { flex-wrap: wrap; }
+        }
+
+        /* --- SEO content block --- */
+        .tool-content { max-width: 780px; margin: 64px auto 0; padding: 0 20px; font-family: 'Inter', sans-serif; color: #191D22; line-height: 1.65; }
+        .tool-content h2 { font-family: 'Space Grotesk', sans-serif; font-size: 1.5rem; margin: 40px 0 14px; color: #191D22; }
+        .tool-content p { font-size: 0.98rem; color: #565C64; margin: 0 0 14px; }
+        .faq-item { position: relative; border: 1px solid #DAD7CC; border-radius: 6px; padding: 4px 16px; margin-bottom: 10px; background: #FAFAF7; }
+        .faq-item::before, .faq-item::after { content: ""; position: absolute; width: 10px; height: 10px; border-color: #0F6E8C; border-style: solid; opacity: 0.6; }
+        .faq-item::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+        .faq-item::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+        .faq-item summary { cursor: pointer; font-weight: 600; padding: 14px 0; font-size: 0.96rem; list-style: none; }
+        .faq-item summary::-webkit-details-marker { display: none; }
+        .faq-item summary::after { content: "+"; float: right; font-family: 'IBM Plex Mono', monospace; color: #0F6E8C; }
+        .faq-item[open] summary::after { content: "–"; }
+        .faq-item p { padding-bottom: 14px; margin: 0; }
+        .related-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+        .related-tools__card { position: relative; display: block; border: 1px solid #DAD7CC; border-radius: 6px; padding: 18px; text-decoration: none; background: #FAFAF7; transition: border-color .15s ease; }
+        .related-tools__card:hover { border-color: #0F6E8C; }
+        .related-tools__card::before, .related-tools__card::after { content: ""; position: absolute; width: 10px; height: 10px; border-color: #0F6E8C; border-style: solid; opacity: 0.6; }
+        .related-tools__card::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+        .related-tools__card::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+        .related-tools__eyebrow { font-family: 'IBM Plex Mono', monospace; font-size: 0.62rem; letter-spacing: 0.08em; text-transform: uppercase; color: #0F6E8C; margin: 0 0 6px; }
+        .related-tools__name { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 0.98rem; color: #191D22; margin: 0 0 4px; }
+        .related-tools__desc { font-size: 0.85rem; color: #565C64; margin: 0; }
+        @media (max-width: 720px) { .related-tools { grid-template-columns: 1fr; } }
+
+        /* --- Buy Me a Coffee card --- */
+        .bmc-card { margin: 32px auto 0; max-width: 480px; text-align: center; border-top: 1px solid #DAD7CC; padding-top: 24px; }
+        .bmc-card__icon { font-size: 1.4rem; margin-bottom: 6px; }
+        .bmc-card__heading { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 0.98rem; color: #191D22; margin: 0 0 6px; }
+        .bmc-card__text { font-size: 12.5px; color: #565C64; margin-bottom: 14px; line-height: 1.5; }
+        .bmc-card__button { display: inline-flex; align-items: center; gap: 8px; background: #0F6E8C; color: #fff; text-decoration: none; font-family: 'Inter', sans-serif; font-weight: 600; font-size: 0.85rem; padding: 10px 18px; border-radius: 6px; transition: background .15s ease; }
+        .bmc-card__button:hover { background: #0B5570; }
+        .bmc-card__button svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+        /* --- Site footer --- */
+        .site-footer { background: #EFEEE7; border-top: 1px solid #DAD7CC; margin-top: 60px; font-family: 'Inter', sans-serif; }
+        .site-footer__cta { border-bottom: 1px solid #DAD7CC; }
+        .site-footer__cta-inner { max-width: 1140px; margin: 0 auto; padding: 36px 20px; display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+        .site-footer__cta-text { font-family: 'IBM Plex Mono', monospace; font-size: 0.68rem; letter-spacing: 0.1em; text-transform: uppercase; color: #0F6E8C; margin: 0 0 4px; }
+        .site-footer__cta-heading { font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 1.2rem; color: #191D22; margin: 0; }
+        .site-footer__cta-link { font-family: 'Inter', sans-serif; font-weight: 600; font-size: 0.9rem; color: #fff; background: #0F6E8C; text-decoration: none; padding: 12px 20px; border-radius: 6px; white-space: nowrap; transition: background .15s ease; }
+        .site-footer__cta-link:hover { background: #0B5570; }
+        .site-footer__inner { max-width: 1140px; margin: 0 auto; padding: 40px 20px 20px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; }
+        .site-footer__col h3 { font-family: 'IBM Plex Mono', monospace; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: #565C64; margin: 0 0 12px; padding-bottom: 8px; border-bottom: 1px solid #DAD7CC; }
+        .site-footer__col ul { list-style: none; margin: 0; padding: 0; }
+        .site-footer__col li { margin-bottom: 8px; }
+        .site-footer__col a { color: #191D22; text-decoration: none; font-size: 0.9rem; }
+        .site-footer__col a:hover { color: #0F6E8C; text-decoration: underline; }
+        .site-footer__bottom { max-width: 1140px; margin: 0 auto; padding: 18px 20px 30px; border-top: 1px solid #DAD7CC; font-size: 0.82rem; color: #565C64; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+        .site-footer__bottom a { color: #565C64; }
+        .site-footer__bottom a:hover { color: #0F6E8C; }
+        @media (max-width: 860px) { .site-footer__inner { grid-template-columns: repeat(2, 1fr); } }
+    </style>
+</head>
+<body class="bg-panel text-ink font-sans p-6 md:p-10 min-h-screen relative overflow-x-hidden">
+
+<header class="site-header -m-6 md:-m-10 mb-6 md:mb-10">
+  <div class="site-header__ruler"></div>
+  <div class="site-header__inner">
+    <a class="site-header__brand" href="https://pierrecochart.github.io/">
+      <span class="site-header__eyebrow">Free Web Toolkit</span>
+      <span class="site-header__wordmark">Pierre Cochart</span>
+    </a>
+
+    <button class="nav-toggle" id="navToggle" aria-expanded="false" aria-controls="siteNav">
+      <span></span><span></span><span></span>
+      <span class="sr-only">Menu</span>
+    </button>
+
+    <nav class="site-nav" id="siteNav">
+      <ul class="site-nav__list">
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">Image &amp; Media</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/image-cropper/">Bulk Image Cropper</a></li>
+            <li><a href="https://pierrecochart.github.io/image-background-remover/">Image Background Remover</a></li>
+            <li><a href="https://pierrecochart.github.io/color-palette-generator/">Color Palette Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/duotone-generator/">Duotone Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/image-dithering-tool/">Image Dithering Tool</a></li>
+            <li><a href="https://pierrecochart.github.io/advanced-image-cropping-tool/">Advanced Image Cropper</a></li>
+            <li><a href="https://pierrecochart.github.io/image-to-webp-converter/">Image to WebP Converter</a></li>
+            <li><a href="https://pierrecochart.github.io/quickfav-favicon-maker/">QuickFav Favicon Maker</a></li>
+            <li><a href="https://pierrecochart.github.io/svg-cleaner/">SVG Cleaner</a></li>
+            <li><a href="https://pierrecochart.github.io/code-screenshot-image-creator/">Code Screenshot Generator</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">SEO &amp; Content</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/canonical-generating-tool/">Canonical Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/useful-links-builder/">Useful Links Builder</a></li>
+            <li><a href="https://pierrecochart.github.io/hreflang-generator-tool/">Hreflang Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/website-migration-bulk-redirect-tool/">Bulk Redirect Mapper</a></li>
+            <li><a href="https://pierrecochart.github.io/google-dork-search-operator-tool/">Google Dork Builder</a></li>
+            <li><a href="https://pierrecochart.github.io/keyword-mixer-tool/">Keyword Mixer</a></li>
+            <li><a href="https://pierrecochart.github.io/SERP-Snippet-Viewer-Optimiser/">SERP Simulator</a></li>
+            <li><a href="https://pierrecochart.github.io/seo-bulk-header-audit-tool/">SEO Header Audit</a></li>
+            <li><a href="https://pierrecochart.github.io/faq-generator/">FAQ &amp; Schema Generator</a></li>
+            <li><a href="https://pierrecochart.github.io/internal-link-weaver/">Internal Link Weaver</a></li>
+            <li><a href="https://pierrecochart.github.io/word-character-counter-read-time/">Word &amp; Character Counter</a></li>
+            <li><a href="https://pierrecochart.github.io/ai-blog-summarizer-button-generator/">AI Blog Summarizer</a></li>
+            <li><a href="https://pierrecochart.github.io/striking-distance-keyword-analyzer/">Striking Distance Analyzer</a></li>
+            <li><a href="https://pierrecochart.github.io/internal-link-anchor-text-auditor/">Anchor Text Auditor</a></li>
+            <li><a href="https://pierrecochart.github.io/content-decay-radar/">Content Decay Radar</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">PPC &amp; Analytics</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/google-adwords-campaign-architect-tool/">AdWords Architect</a></li>
+            <li><a href="https://pierrecochart.github.io/roas-modeller/">ROAS Modeller</a></li>
+            <li><a href="https://pierrecochart.github.io/statistical-significance-calculator/">Significance Calculator</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item has-dropdown">
+          <button class="site-nav__link" aria-expanded="false">Development</button>
+          <ul class="dropdown">
+            <li><a href="https://pierrecochart.github.io/document-html-link-remover/">Link Remover Tool</a></li>
+            <li><a href="https://pierrecochart.github.io/word-doc-content-sanitizer/">Word Content Sanitizer</a></li>
+            <li><a href="https://pierrecochart.github.io/github-website-builder/">GitHub Website Builder</a></li>
+            <li><a href="https://pierrecochart.github.io/html-editor/">HTML Editor</a></li>
+            <li><a href="https://pierrecochart.github.io/app-store-event-previewer/">App Store Event Previewer</a></li>
+          </ul>
+        </li>
+        <li class="site-nav__item">
+          <a class="site-nav__link" href="https://searchfoundry.co.uk" target="_blank" rel="noopener">SEO/PPC Help ↗</a>
+        </li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+    <div class="max-w-7xl mx-auto space-y-6">
+
+        <div class="bg-paper p-6 rounded-xl shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border border-line">
+            <div>
+                <h1 class="text-2xl font-bold text-ink font-display">Content Decay Radar</h1>
+                <p class="text-sm text-ink-soft mt-1">Identify decaying pages (and the exact keywords causing the loss, if provided).</p>
+            </div>
+            <div>
+                <label for="csvFileInput" class="cursor-pointer bg-primary hover:bg-primary-dark text-white px-5 py-2.5 rounded-lg font-medium transition-colors inline-block">
+                    Upload Comparison CSV
+                </label>
+                <input type="file" id="csvFileInput" accept=".csv" class="hidden">
+            </div>
+        </div>
+
+        <details class="bg-paper rounded-xl shadow-sm border border-line group">
+            <summary class="p-6 font-bold text-ink cursor-pointer flex justify-between items-center bg-panel rounded-xl">
+                <span class="flex items-center gap-2">
+                    <svg class="w-5 h-5 text-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                    How to get your Comparison Export (3 Methods)
+                </span>
+                <span class="transition duration-300 group-open:-rotate-180">
+                    <svg class="w-5 h-5 text-ink-soft" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+                </span>
+            </summary>
+            <div class="px-6 pb-6 border-t border-panel pt-4 grid grid-cols-1 md:grid-cols-3 gap-8">
+
+                <div>
+                    <div class="flex items-center gap-2 mb-3">
+                        <span class="bg-primary-tint text-primary-dark text-xs font-bold px-2 py-1 rounded">Advanced (Best Data)</span>
+                        <h3 class="font-bold text-ink">Looker Studio</h3>
+                    </div>
+                    <ol class="list-decimal pl-4 space-y-2 text-sm text-ink-soft">
+                        <li>Create a blank report in Looker Studio. Add Data -> GSC -> <strong>URL Impression</strong> -> Web.</li>
+                        <li>Add a Table chart.</li>
+                        <li>Dimensions: <strong>Landing Page</strong> and <strong>Query</strong>.</li>
+                        <li>Metrics: <strong>Clicks</strong>.</li>
+                        <li>Default Date Range: Change from Auto to <strong>Advanced</strong>. Set a comparison (e.g., Last 3 months vs Previous 3 months).</li>
+                        <li>Export the table to CSV.</li>
+                    </ol>
+                </div>
+
+                <div>
+                    <div class="flex items-center gap-2 mb-3">
+                        <span class="bg-amberbrand-tint text-amberbrand-dark text-xs font-bold px-2 py-1 rounded">Alternative (Best Data)</span>
+                        <h3 class="font-bold text-ink">Sheets Add-on</h3>
+                    </div>
+                    <ol class="list-decimal pl-4 space-y-2 text-sm text-ink-soft">
+                        <li>Install <strong>Search Analytics for Sheets</strong>.</li>
+                        <li>Select your website.</li>
+                        <li>Set the Date Range to <strong>Compare</strong>.</li>
+                        <li>Group By: <strong>Query</strong> and <strong>Page</strong>.</li>
+                        <li>Click "Request Data", then download as CSV.</li>
+                    </ol>
+                </div>
+
+                <div>
+                    <div class="flex items-center gap-2 mb-3">
+                        <span class="bg-panel text-ink-soft text-xs font-bold px-2 py-1 rounded">Basic Check</span>
+                        <h3 class="font-bold text-ink">Standard GSC</h3>
+                    </div>
+                    <ol class="list-decimal pl-4 space-y-2 text-sm text-ink-soft">
+                        <li>Log into standard GSC Performance report.</li>
+                        <li>Click the Date filter -> <strong>COMPARE</strong> tab. Apply a comparison.</li>
+                        <li>Click Export (top right) -> Download CSV.</li>
+                        <li>Upload <strong>ONLY</strong> the <code>Pages.csv</code> file here.</li>
+                    </ol>
+                </div>
+
+            </div>
+        </details>
+
+        <div id="missingQueryWarning" class="hidden bg-amberbrand-tint border border-amberbrand-border p-4 rounded-xl shadow-sm text-sm text-amberbrand-dark flex items-center gap-3">
+            <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path></svg>
+            <div><strong>Basic Export Detected:</strong> Your CSV does not contain a "Query" column. We will show you which pages are decaying, but the embedded Keyword Drilldown feature has been disabled.</div>
+        </div>
+
+        <div id="reverseMathWarning" class="hidden bg-primary-tint border border-primary/20 p-4 rounded-xl shadow-sm text-sm text-primary-dark flex items-center gap-3 mt-4">
+            <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+            <div><strong>Looker Studio Delta Detected:</strong> We reversed-engineered your previous clicks based on your percentage drop column.</div>
+        </div>
+
+        <div id="domainContainer" class="hidden bg-amberbrand-tint border border-amberbrand-border p-4 rounded-xl shadow-sm mt-4">
+            <div class="flex flex-col md:flex-row items-center gap-4">
+                <div class="flex-1">
+                    <h3 class="text-amberbrand-dark font-bold">Standard Pages Export Detected</h3>
+                    <p class="text-amberbrand-dark text-sm opacity-80">To see which keywords caused this decay, enter your exact GSC Property ID. We will generate direct deep-links that automatically filter your GSC dashboard to the decaying page and comparison view.</p>
+                </div>
+                <div class="flex-1 w-full">
+                    <label class="text-[10px] font-bold text-amberbrand-dark uppercase">GSC Property ID</label>
+                    <input type="text" id="domainInput" placeholder="e.g. sc-domain:example.com OR https://example.com/" class="w-full border border-amberbrand-border rounded-md p-2 text-sm focus:ring-2 focus:ring-amberbrand outline-none bg-paper">
+                </div>
+            </div>
+        </div>
+
+        <div class="bg-paper p-5 rounded-xl shadow-sm border border-line flex flex-col md:flex-row gap-4 items-end mt-6">
+            <div class="flex-1 w-full">
+                <label class="block text-xs font-semibold text-ink mb-2">Triage Filter</label>
+                <div class="flex flex-wrap gap-2">
+                    <button onclick="setFilter('all')" id="btn-all" class="text-xs px-3 py-1.5 rounded-md font-bold bg-ink text-white transition-colors">All Pages</button>
+                    <button onclick="setFilter('severe')" id="btn-severe" class="text-xs px-3 py-1.5 rounded-md font-bold bg-panel text-ink-soft hover:bg-danger-tint hover:text-danger-dark transition-colors">🚨 Severe Only</button>
+                    <button onclick="setFilter('moderate')" id="btn-moderate" class="text-xs px-3 py-1.5 rounded-md font-bold bg-panel text-ink-soft hover:bg-amberbrand-tint hover:text-amberbrand-dark transition-colors">⚠️ Moderate Only</button>
+                </div>
+            </div>
+            <div class="flex-1 w-full">
+                <label class="block text-xs font-semibold text-ink mb-2">URL / Keyword Search</label>
+                <input type="text" id="searchInput" placeholder="Filter by URL or keyword..." class="w-full border border-line rounded-md p-2 text-sm focus:ring-2 focus:ring-primary outline-none">
+            </div>
+        </div>
+
+        <div class="bg-paper rounded-xl shadow-sm border border-line overflow-hidden">
+            <div class="p-4 border-b border-line flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-panel">
+                <div class="text-sm font-medium text-ink-soft">
+                    Showing <span id="totalRows" class="font-bold text-ink">0</span> Targets
+                    <span class="text-ink-soft font-normal text-xs ml-1">(Rolled up from <span id="totalQueriesAnalyzed">0</span> raw rows)</span>
+                </div>
+                <button onclick="exportActionList()" class="bg-ink hover:bg-black text-white px-4 py-2 rounded-md text-sm font-medium transition-colors flex items-center gap-2">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                    Export Rewrite Action List
+                </button>
+            </div>
+
+            <div class="table-container">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider w-1/3 font-mono">Target (Page or Query)</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-center font-mono">Status</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-right font-mono">Prev Clicks</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-right font-mono">Curr Clicks</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-right font-mono">Net Change</th>
+                            <th class="p-3 text-xs font-bold text-ink-soft uppercase tracking-wider text-right font-mono">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tableBody" class="divide-y divide-panel">
+                        <tr>
+                            <td colspan="6" class="p-10 text-center text-ink-soft">Upload a Comparison CSV to begin.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="bmc-card">
+            <div class="bmc-card__icon">☕</div>
+            <p class="bmc-card__heading">This tool is free to use</p>
+            <p class="bmc-card__text">If it saved you some time, consider buying me a coffee to support future updates.</p>
+            <a class="bmc-card__button" href="https://www.buymeacoffee.com/PierreCochart" target="_blank" rel="noopener">
+                <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 10h14a2 2 0 0 1 2 2v1a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M20 12h1a2 2 0 0 1 2 2 3 3 0 0 1-3 3h-1" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 3c-.5 1-.5 1.8 0 2.5M12 3c-.5 1-.5 1.8 0 2.5M16 3c-.5 1-.5 1.8 0 2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                Buy me a coffee
+            </a>
+        </div>
+
+        <!-- ============================================================ -->
+        <!-- SEO CONTENT BLOCK -->
+        <!-- ============================================================ -->
+        <section class="tool-content" style="margin-left:0; margin-right:0; padding:0;">
+
+          <h2>What does Content Decay Radar do?</h2>
+          <p>Content decay is when a page that used to perform well in search gradually loses clicks — often because the content has gone stale, a competitor published something better, or the search intent behind the query shifted. This tool takes a period-over-period Google Search Console comparison export and rolls it up by page (or by query, if no page column is present), triaging every target into Severe Decay, Moderate, Stagnant, or Growing based on both the raw click loss and the percentage change.</p>
+          <p>Where a Query column is present, decaying pages get an expandable "View Lost Keywords" breakdown showing exactly which search terms are behind the loss — the keywords worth doubling down on when rewriting. Where it isn't (a standard GSC export), enter your Property ID to get a direct deep-link into GSC's own dashboard, pre-filtered to that page and comparison period. Export a prioritised rewrite action list once you're ready to work through it.</p>
+
+          <h2>Frequently asked questions</h2>
+
+          <div class="faq-item">
+            <details>
+              <summary>Is Content Decay Radar free to use?</summary>
+              <p>Yes, completely free with no account or usage limit.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>What counts as "severe" vs "moderate" decay?</summary>
+              <p>Severe requires losing at least 10 clicks and at least a 15% drop versus the previous period. Moderate requires losing more than 5 clicks and more than a 5% drop. Anything gaining more than 10 clicks and 5% is marked Growing; everything else is Stagnant. Both the raw number and the percentage need to cross the threshold, so a small page losing 100% of a tiny click count isn't automatically flagged Severe.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>What if my export doesn't have a Query column?</summary>
+              <p>The tool still works — it rolls up decay by page instead of by query, and shows a warning that the keyword drilldown is unavailable for that upload. Enter your GSC Property ID in the box that appears and you'll get a direct link into your live GSC dashboard, pre-filtered to that page, so you can look the keywords up manually.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>What does the "Looker Studio Delta Detected" reverse-math note mean?</summary>
+              <p>Some exports (particularly from Looker Studio) only include a percentage change column, not the actual previous-period click count. When that happens, the tool works backwards from the current clicks and the percentage to estimate the previous figure. It's arithmetically sound given the data provided, but any rounding already present in the source percentage carries through, so treat the reconstructed previous-clicks figure as a close estimate rather than an exact one.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>Is my Search Console data uploaded anywhere?</summary>
+              <p>No. The CSV is parsed and analysed entirely in your browser using PapaParse — nothing is sent to a server.</p>
+            </details>
+          </div>
+
+          <div class="faq-item">
+            <details>
+              <summary>What's in the exported Rewrite Action List?</summary>
+              <p>One row per decaying page (Severe or Moderate only), with its severity, total clicks lost, and either its top three lost keywords to prioritise (if query data was available) or a direct GSC deep-link (if it wasn't) — plus a blank "Action Required" column for whoever's doing the rewrite to fill in.</p>
+            </details>
+          </div>
+
+          <h2>Related tools</h2>
+          <div class="related-tools">
+            <a class="related-tools__card" href="https://pierrecochart.github.io/striking-distance-keyword-analyzer/">
+              <p class="related-tools__eyebrow">SEO &amp; Content</p>
+              <p class="related-tools__name">Striking Distance Analyzer</p>
+              <p class="related-tools__desc">Find near-page-1 keywords worth prioritising alongside decay fixes.</p>
+            </a>
+            <a class="related-tools__card" href="https://pierrecochart.github.io/internal-link-anchor-text-auditor/">
+              <p class="related-tools__eyebrow">SEO &amp; Content</p>
+              <p class="related-tools__name">Anchor Text Auditor</p>
+              <p class="related-tools__desc">Check whether a decaying page's internal links are working against it.</p>
+            </a>
+            <a class="related-tools__card" href="https://pierrecochart.github.io/internal-link-weaver/">
+              <p class="related-tools__eyebrow">SEO &amp; Content</p>
+              <p class="related-tools__name">Internal Link Weaver</p>
+              <p class="related-tools__desc">Add fresh internal links into a page once it's been rewritten.</p>
+            </a>
+          </div>
+
+        </section>
+    </div>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    { "@type": "Question", "name": "Is Content Decay Radar free to use?", "acceptedAnswer": { "@type": "Answer", "text": "Yes, completely free with no account or usage limit." } },
+    { "@type": "Question", "name": "What counts as severe vs moderate decay?", "acceptedAnswer": { "@type": "Answer", "text": "Severe requires losing at least 10 clicks and at least a 15% drop versus the previous period. Moderate requires losing more than 5 clicks and more than a 5% drop." } },
+    { "@type": "Question", "name": "What if my export doesn't have a Query column?", "acceptedAnswer": { "@type": "Answer", "text": "The tool still rolls up decay by page, with a GSC deep-link generated from your Property ID so you can look up keywords manually in your live dashboard." } },
+    { "@type": "Question", "name": "What does the Looker Studio Delta Detected reverse-math note mean?", "acceptedAnswer": { "@type": "Answer", "text": "When an export only includes a percentage change, the tool works backwards from current clicks and the percentage to estimate previous clicks. Treat it as a close estimate rather than exact." } },
+    { "@type": "Question", "name": "Is my Search Console data uploaded anywhere?", "acceptedAnswer": { "@type": "Answer", "text": "No. The CSV is parsed and analysed entirely in your browser using PapaParse — nothing is sent to a server." } },
+    { "@type": "Question", "name": "What's in the exported Rewrite Action List?", "acceptedAnswer": { "@type": "Answer", "text": "One row per decaying page with its severity, total clicks lost, top lost keywords or a GSC deep-link, and a blank column for the writer to fill in." } }
+  ]
+}
+</script>
+
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Content Decay Radar",
+  "url": "https://pierrecochart.github.io/content-decay-radar/",
+  "applicationCategory": "BusinessApplication",
+  "operatingSystem": "Any (runs in browser)",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "GBP" },
+  "creator": { "@type": "Person", "name": "Pierre Cochart", "url": "https://pierrecochart.github.io/" }
+}
+</script>
+
+<footer class="site-footer -mx-6 -mb-6 md:-mx-10 md:-mb-10">
+  <div class="site-footer__cta">
+    <div class="site-footer__cta-inner">
+      <div>
+        <p class="site-footer__cta-text">Need more than a free tool?</p>
+        <p class="site-footer__cta-heading">The Search Foundry runs SEO &amp; PPC strategy for growing brands.</p>
+      </div>
+      <a class="site-footer__cta-link" href="https://searchfoundry.co.uk" target="_blank" rel="noopener">Talk to the agency ↗</a>
+    </div>
+  </div>
+
+  <div class="site-footer__inner">
+    <div class="site-footer__col">
+      <h3>Image &amp; Media</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/image-cropper/">Bulk Image Cropper</a></li>
+        <li><a href="https://pierrecochart.github.io/image-background-remover/">Image Background Remover</a></li>
+        <li><a href="https://pierrecochart.github.io/color-palette-generator/">Color Palette Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/duotone-generator/">Duotone Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/image-dithering-tool/">Image Dithering Tool</a></li>
+        <li><a href="https://pierrecochart.github.io/advanced-image-cropping-tool/">Advanced Image Cropper</a></li>
+        <li><a href="https://pierrecochart.github.io/image-to-webp-converter/">Image to WebP Converter</a></li>
+        <li><a href="https://pierrecochart.github.io/quickfav-favicon-maker/">QuickFav Favicon Maker</a></li>
+        <li><a href="https://pierrecochart.github.io/svg-cleaner/">SVG Cleaner</a></li>
+        <li><a href="https://pierrecochart.github.io/code-screenshot-image-creator/">Code Screenshot Generator</a></li>
+      </ul>
+    </div>
+    <div class="site-footer__col">
+      <h3>SEO &amp; Content</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/canonical-generating-tool/">Canonical Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/useful-links-builder/">Useful Links Builder</a></li>
+        <li><a href="https://pierrecochart.github.io/hreflang-generator-tool/">Hreflang Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/website-migration-bulk-redirect-tool/">Bulk Redirect Mapper</a></li>
+        <li><a href="https://pierrecochart.github.io/google-dork-search-operator-tool/">Google Dork Builder</a></li>
+        <li><a href="https://pierrecochart.github.io/keyword-mixer-tool/">Keyword Mixer</a></li>
+        <li><a href="https://pierrecochart.github.io/SERP-Snippet-Viewer-Optimiser/">SERP Simulator</a></li>
+        <li><a href="https://pierrecochart.github.io/seo-bulk-header-audit-tool/">SEO Header Audit</a></li>
+        <li><a href="https://pierrecochart.github.io/faq-generator/">FAQ &amp; Schema Generator</a></li>
+        <li><a href="https://pierrecochart.github.io/internal-link-weaver/">Internal Link Weaver</a></li>
+        <li><a href="https://pierrecochart.github.io/word-character-counter-read-time/">Word &amp; Character Counter</a></li>
+        <li><a href="https://pierrecochart.github.io/striking-distance-keyword-analyzer/">Striking Distance Analyzer</a></li>
+        <li><a href="https://pierrecochart.github.io/internal-link-anchor-text-auditor/">Anchor Text Auditor</a></li>
+        <li><a href="https://pierrecochart.github.io/content-decay-radar/">Content Decay Radar</a></li>
+      </ul>
+    </div>
+    <div class="site-footer__col">
+      <h3>PPC &amp; Analytics</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/google-adwords-campaign-architect-tool/">AdWords Architect</a></li>
+        <li><a href="https://pierrecochart.github.io/roas-modeller/">ROAS Modeller</a></li>
+        <li><a href="https://pierrecochart.github.io/statistical-significance-calculator/">Significance Calculator</a></li>
+      </ul>
+    </div>
+    <div class="site-footer__col">
+      <h3>Development</h3>
+      <ul>
+        <li><a href="https://pierrecochart.github.io/document-html-link-remover/">Link Remover Tool</a></li>
+        <li><a href="https://pierrecochart.github.io/word-doc-content-sanitizer/">Word Content Sanitizer</a></li>
+        <li><a href="https://pierrecochart.github.io/github-website-builder/">GitHub Website Builder</a></li>
+        <li><a href="https://pierrecochart.github.io/html-editor/">HTML Editor</a></li>
+        <li><a href="https://pierrecochart.github.io/app-store-event-previewer/">App Store Event Previewer</a></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="site-footer__bottom">
+    <p>&copy; <span id="footerYear"></span> <a href="https://uk.linkedin.com/in/pierrecochart">Pierre Cochart</a>. Free, open-source, client-side tools.</p>
+    <p>Built &amp; maintained by <a href="https://searchfoundry.co.uk" target="_blank" rel="noopener">The Search Foundry</a></p>
+  </div>
+</footer>
+
+<!-- Floating BMC widget — standard on every page -->
+<script data-name="BMC-Widget" data-cfasync="false" src="https://cdnjs.buymeacoffee.com/1.0.0/widget.prod.min.js" data-id="PierreCochart" data-description="Support me on Buy me a coffee!" data-message="" data-color="#0F6E8C" data-position="Right" data-x_margin="18" data-y_margin="18"></script>
+
+    <script>
+        let globalData = [];
+        let hasPageData = true;
+        let hasQueryData = true;
+        let currentFilter = 'all';
+
+        function safeParseNum(val) {
+            if (val === null || val === undefined || val === '') return 0;
+            let clean = String(val).replace(/,/g, '').replace(/ /g, '').replace(/[^0-9.-]/g, '');
+            return parseFloat(clean) || 0;
+        }
+
+        window.openGscLink = function(propertyId, pageUrl) {
+            if (!propertyId) return alert("Please enter your Property ID in the box first.");
+            const gscUrl = `https://search.google.com/search-console/performance/search-analytics?resource_id=${encodeURIComponent(propertyId)}&num_of_months=6&compare_date=PREV&breakdown=query&page=!${encodeURIComponent(pageUrl)}`;
+            window.open(gscUrl, '_blank');
+        }
+
+        document.getElementById('csvFileInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            Papa.parse(file, {
+                header: true,
+                dynamicTyping: false,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    processData(results.data);
+                }
+            });
+        });
+
+        function processData(data) {
+            if (data.length === 0) return;
+
+            const keys = Object.keys(data[0]).filter(k => k != null);
+
+            let queryCol = keys.find(k => k.toLowerCase().includes('quer') || k.toLowerCase().includes('keyword'));
+            let pageCol = keys.find(k => k.toLowerCase().includes('page') || k.toLowerCase() === 'url' || k.toLowerCase() === 'landing page');
+
+            let currentClicksCol = keys.find(k => {
+                let l = k.toLowerCase();
+                return l === 'clicks' || l === 'url clicks' || (l.includes('clicks') && !l.includes('previous') && !l.includes('difference') && !l.includes('î”') && !l.includes('δ') && !l.includes('%'));
+            });
+
+            let prevClicksCol = keys.find(k => {
+                let l = k.toLowerCase();
+                return (l.includes('previous') && l.includes('clicks')) || l.includes('clicks (previous)');
+            });
+
+            let pctDeltaCol = keys.find(k => k.includes('%') && (k.includes('Î”') || k.includes('Δ') || k.toLowerCase().includes('delta') || k.toLowerCase().includes('change')));
+            let absDeltaCol = keys.find(k => !k.includes('%') && (k.includes('Î”') || k.includes('Δ') || k.toLowerCase().includes('delta')));
+
+            if (!currentClicksCol) {
+                alert(`Error: Could not find Current Clicks column. \nFound headers: [${keys.slice(0,5).join(', ')}...]`);
+                return;
+            }
+
+            if (!prevClicksCol && !pctDeltaCol && !absDeltaCol) {
+                alert(`Error: Missing comparison data. Could not find Previous Clicks or a % Change column. \nFound headers: [${keys.slice(0,5).join(', ')}...]`);
+                return;
+            }
+
+            hasPageData = !!pageCol;
+            hasQueryData = !!queryCol;
+
+            if (!hasQueryData && hasPageData) {
+                document.getElementById('missingQueryWarning').classList.remove('hidden');
+            } else {
+                document.getElementById('missingQueryWarning').classList.add('hidden');
+            }
+
+            if (!hasPageData && hasQueryData) {
+                document.getElementById('domainContainer').classList.add('hidden');
+            } else if (!hasQueryData && hasPageData) {
+                document.getElementById('domainContainer').classList.remove('hidden');
+            } else {
+                document.getElementById('domainContainer').classList.add('hidden');
+            }
+
+            if (!prevClicksCol && (pctDeltaCol || absDeltaCol)) {
+                document.getElementById('reverseMathWarning').classList.remove('hidden');
+            } else {
+                document.getElementById('reverseMathWarning').classList.add('hidden');
+            }
+
+            let map = new Map();
+            let rawRowsProcessed = 0;
+
+            data.forEach(row => {
+                const query = hasQueryData ? String(row[queryCol] || '') : 'N/A';
+                const url = hasPageData ? String(row[pageCol] || '') : query;
+
+                let currentClicks = safeParseNum(row[currentClicksCol]);
+                let prevClicks = 0;
+
+                if (prevClicksCol) {
+                    prevClicks = safeParseNum(row[prevClicksCol]);
+                } else if (absDeltaCol) {
+                    let delta = safeParseNum(row[absDeltaCol]);
+                    prevClicks = currentClicks - delta;
+                } else if (pctDeltaCol) {
+                    let deltaStr = String(row[pctDeltaCol]).replace(/[^0-9.-]/g, '');
+                    if (deltaStr && !isNaN(deltaStr)) {
+                        let pct = parseFloat(deltaStr) / 100;
+                        if (pct === -1 && currentClicks === 0) {
+                            prevClicks = 1;
+                        } else {
+                            prevClicks = Math.round(currentClicks / (1 + pct));
+                        }
+                    }
+                }
+
+                if (!url || url.includes('undefined') || (currentClicks === 0 && prevClicks === 0)) return;
+
+                rawRowsProcessed++;
+                const diff = currentClicks - prevClicks;
+
+                if (!map.has(url)) {
+                    map.set(url, { url: url, currentClicks: 0, prevClicks: 0, diff: 0, queries: [] });
+                }
+
+                let pageData = map.get(url);
+                pageData.currentClicks += currentClicks;
+                pageData.prevClicks += prevClicks;
+                pageData.diff += diff;
+
+                if (hasQueryData && diff < 0) {
+                    pageData.queries.push({ query, currentClicks, prevClicks, diff });
+                }
+            });
+
+            document.getElementById('totalQueriesAnalyzed').innerText = rawRowsProcessed.toLocaleString();
+
+            globalData = Array.from(map.values()).map(d => {
+                let pctChange = 0;
+                if (d.prevClicks > 0) pctChange = (d.diff / d.prevClicks) * 100;
+                else if (d.currentClicks > 0) pctChange = 100;
+
+                if (hasQueryData) {
+                    d.queries.sort((a, b) => a.diff - b.diff);
+                }
+
+                let status = 'stagnant';
+                if (d.diff <= -10 && pctChange <= -15) status = 'severe';
+                else if (d.diff < -5 && pctChange < -5) status = 'moderate';
+                else if (d.diff > 10 && pctChange > 5) status = 'growing';
+
+                return { ...d, pctChange, status };
+            });
+
+            globalData.sort((a, b) => a.diff - b.diff);
+            renderTable();
+        }
+
+        function setFilter(type) {
+            currentFilter = type;
+            const btns = ['all', 'severe', 'moderate'];
+            btns.forEach(b => {
+                const el = document.getElementById(`btn-${b}`);
+                if(el) el.className = "text-xs px-3 py-1.5 rounded-md font-bold bg-panel text-ink-soft transition-colors";
+            });
+
+            const activeBtn = document.getElementById(`btn-${type}`);
+            if(activeBtn) {
+                if(type === 'all') activeBtn.classList.add('bg-ink', 'text-white');
+                if(type === 'severe') activeBtn.classList.add('bg-danger-tint', 'text-danger-dark');
+                if(type === 'moderate') activeBtn.classList.add('bg-amberbrand-tint', 'text-amberbrand-dark');
+            }
+            renderTable();
+        }
+
+        function toggleKeywords(id) {
+            const row = document.getElementById(`kw-${id}`);
+            if (row.classList.contains('hidden')) {
+                row.classList.remove('hidden');
+            } else {
+                row.classList.add('hidden');
+            }
+        }
+
+        function renderTable() {
+            if (globalData.length === 0) return;
+
+            const searchQuery = document.getElementById('searchInput').value.toLowerCase();
+            const propertyId = document.getElementById('domainInput') ? document.getElementById('domainInput').value.trim() : '';
+
+            let displayData = globalData;
+
+            if (currentFilter !== 'all') displayData = displayData.filter(d => d.status === currentFilter);
+            if (searchQuery) displayData = displayData.filter(d => d.url.toLowerCase().includes(searchQuery));
+
+            document.getElementById('totalRows').innerText = displayData.length.toLocaleString();
+            const tbody = document.getElementById('tableBody');
+            tbody.innerHTML = '';
+
+            if(displayData.length === 0) return tbody.innerHTML = '<tr><td colspan="6" class="p-10 text-center text-ink-soft">No data matches filters.</td></tr>';
+
+            const fragment = document.createDocumentFragment();
+            const renderSlice = displayData.slice(0, 300);
+
+            renderSlice.forEach((d, index) => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-panel border-b border-panel transition-colors";
+
+                let pillHTML = `<span class="pill pill-stagnant">🧊 Stagnant</span>`;
+                if (d.status === 'severe') pillHTML = `<span class="pill pill-severe">🚨 Severe Decay</span>`;
+                if (d.status === 'moderate') pillHTML = `<span class="pill pill-moderate">⚠️ Moderate</span>`;
+                if (d.status === 'growing') pillHTML = `<span class="pill pill-growing">✅ Growing</span>`;
+
+                const diffColor = d.diff > 0 ? 'text-success' : (d.diff < 0 ? 'text-danger' : 'text-ink-soft');
+                const diffSign = d.diff > 0 ? '+' : '';
+
+                let targetContent = '';
+                if (hasPageData) {
+                    targetContent = `<a href="${d.url}" target="_blank" class="hover:underline text-primary truncate block max-w-[300px]" title="${d.url}">${d.url}</a>`;
+                } else {
+                    targetContent = `<div class="font-medium">${d.url}</div>`;
+                }
+
+                let actionBtn = '';
+                if (hasQueryData && hasPageData && d.queries.length > 0) {
+                    actionBtn = `<button onclick="toggleKeywords(${index})" class="text-xs bg-panel hover:bg-line px-3 py-1.5 rounded-md font-medium transition-colors">View Lost Keywords</button>`;
+                } else if (!hasQueryData && hasPageData) {
+                    if (propertyId) {
+                        actionBtn = `<button onclick="openGscLink('${propertyId}', '${d.url}')" class="text-xs bg-amberbrand-tint hover:opacity-80 text-amberbrand-dark px-3 py-1.5 rounded-md font-medium transition-colors" title="Opens GSC filtered directly to this URL.">Find Keywords in GSC</button>`;
+                    } else {
+                        actionBtn = `<span class="text-[10px] text-ink-soft">Enter Property ID above</span>`;
+                    }
+                }
+
+                tr.innerHTML = `
+                    <td class="p-3 text-sm">${targetContent}</td>
+                    <td class="p-3 text-sm text-center">${pillHTML}</td>
+                    <td class="p-3 text-sm text-ink-soft text-right">${d.prevClicks.toLocaleString()}</td>
+                    <td class="p-3 text-sm font-bold text-ink text-right">${d.currentClicks.toLocaleString()}</td>
+                    <td class="p-3 text-sm font-bold ${diffColor} text-right bg-panel/50">${diffSign}${Math.round(d.diff).toLocaleString()}</td>
+                    <td class="p-3 text-sm text-right">${actionBtn}</td>
+                `;
+                fragment.appendChild(tr);
+
+                if (hasQueryData && hasPageData && d.queries.length > 0) {
+                    const kwTr = document.createElement('tr');
+                    kwTr.id = `kw-${index}`;
+                    kwTr.className = "hidden keyword-row bg-panel/60 border-b border-line";
+
+                    let kwListHTML = d.queries.slice(0, 10).map(q => `
+                        <div class="flex justify-between items-center py-1 border-b border-line/60 last:border-0">
+                            <span class="text-xs text-ink-soft">${q.query}</span>
+                            <span class="text-xs font-bold text-danger ml-4">${Math.round(q.diff)} clicks</span>
+                        </div>
+                    `).join('');
+
+                    kwTr.innerHTML = `
+                        <td colspan="6" class="p-4 pl-8">
+                            <div class="bg-paper border border-line p-3 rounded-lg shadow-sm max-w-2xl">
+                                <h4 class="text-xs font-bold text-ink uppercase mb-2 border-b border-line pb-1">Top Lost Keywords for this URL</h4>
+                                ${kwListHTML}
+                            </div>
+                        </td>
+                    `;
+                    fragment.appendChild(kwTr);
+                }
+            });
+
+            tbody.appendChild(fragment);
+        }
+
+        function exportActionList() {
+            if (globalData.length === 0) return alert("No data to export!");
+
+            let exportData = globalData.filter(d => d.diff < 0 && (d.status === 'severe' || d.status === 'moderate'));
+
+            if (exportData.length === 0) return alert("No decaying pages to export.");
+
+            const csvFormat = exportData.map(d => {
+                let row = {
+                    'Target URL (Needs Rewrite)': d.url,
+                    'Decay Severity': d.status.toUpperCase(),
+                    'Total Clicks Lost': Math.round(d.diff),
+                };
+
+                if (hasPageData && hasQueryData) {
+                    const topKeywords = d.queries.slice(0, 3)
+                        .map(q => `${q.query} (${Math.round(q.diff)} clicks)`)
+                        .join(" | ");
+                    row['Top Lost Keywords (Double down on these)'] = topKeywords;
+                } else if (!hasQueryData && hasPageData) {
+                    const propertyId = document.getElementById('domainInput') ? document.getElementById('domainInput').value.trim() : '';
+                    if (propertyId) {
+                        row['GSC Keyword Link'] = `https://search.google.com/search-console/performance/search-analytics?resource_id=${encodeURIComponent(propertyId)}&num_of_months=6&compare_date=PREV&breakdown=query&page=!${encodeURIComponent(d.url)}`;
+                    } else {
+                        row['GSC Keyword Link'] = 'Property ID not provided';
+                    }
+                }
+
+                row['Action Required (Writer Fill In)'] = '';
+                return row;
+            });
+
+            const csvString = Papa.unparse(csvFormat);
+            const blob = new Blob([csvString], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = "keyword_targeted_rewrite_list.csv";
+            link.style.visibility = 'hidden';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        document.getElementById('searchInput').addEventListener('input', renderTable);
+        document.getElementById('domainInput').addEventListener('input', renderTable);
+
+        document.addEventListener('DOMContentLoaded', function () {
+            var footerYearEl = document.getElementById('footerYear');
+            if (footerYearEl) footerYearEl.textContent = new Date().getFullYear();
+
+            var toggle = document.getElementById('navToggle');
+            var nav = document.getElementById('siteNav');
+            if (toggle && nav) {
+                toggle.addEventListener('click', function () {
+                    var isOpen = nav.classList.toggle('is-open');
+                    toggle.setAttribute('aria-expanded', isOpen);
+                });
+            }
+            document.querySelectorAll('.has-dropdown > .site-nav__link').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    if (window.innerWidth > 860) return;
+                    var parent = btn.closest('.has-dropdown');
+                    var isOpen = parent.classList.toggle('is-open');
+                    btn.setAttribute('aria-expanded', isOpen);
+                });
+            });
+        });
+    </script>
+</body>
+</html>
